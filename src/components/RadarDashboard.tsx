@@ -6,11 +6,9 @@ import {
   ChevronDown,
   CheckCircle2,
   DollarSign,
-  ExternalLink,
   Loader2,
   LogOut,
   Radar,
-  RotateCcw,
   Settings,
   Sparkles,
   Target,
@@ -75,10 +73,7 @@ function shortWallet(address: string) {
   return `${address.slice(0, 6)}...${address.slice(-4)}`;
 }
 
-const wait = (duration: number) =>
-  new Promise((resolve) => {
-    window.setTimeout(resolve, duration);
-  });
+
 
 function getVibeBadgeClass(vibe: string, isApplied: boolean) {
   if (isApplied) {
@@ -323,6 +318,39 @@ function StatTile({
   );
 }
 
+async function fetchMatchById(matchId: string): Promise<MatchedBounty | null> {
+  if (!supabase) return null;
+  const { data } = await supabase
+    .from("matches")
+    .select(
+      `
+      id,
+      profile_wallet_address,
+      ai_match_score,
+      vibe_check,
+      ai_pitch,
+      reasoning,
+      status,
+      created_at,
+      bounties:bounty_id (
+        id,
+        title,
+        description,
+        reward_amount,
+        reward_token,
+        platform,
+        url,
+        status,
+        tags
+      )
+    `
+    )
+    .eq("id", matchId)
+    .maybeSingle();
+  if (!data) return null;
+  return normalizeMatch(data as MatchQueryRow);
+}
+
 export function RadarDashboard() {
   const [matches, setMatches] = useState<MatchedBounty[]>(
     isSupabaseConfigured ? [] : previewMatches,
@@ -334,9 +362,7 @@ export function RadarDashboard() {
   const [isScanning, setIsScanning] = useState(false);
   const [isAnalyzingSignal, setIsAnalyzingSignal] = useState(false);
   const [isProfileSaving, setIsProfileSaving] = useState(false);
-  const [withdrawingMatchId, setWithdrawingMatchId] = useState<string | null>(
-    null,
-  );
+
   const [error, setError] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
   const [isWalletMenuOpen, setIsWalletMenuOpen] = useState(false);
@@ -347,10 +373,10 @@ export function RadarDashboard() {
   });
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [speakingMatchId, setSpeakingMatchId] = useState<string | null>(null);
-  const [speechError, setSpeechError] = useState<string | null>(null);
 
-  const scanTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const saveTimerRef = useRef<NodeJS.Timeout | null>(null);
+
+  const scanTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const loadData = async (walletAddress: string) => {
     setIsLoading(true);
@@ -402,10 +428,6 @@ export function RadarDashboard() {
         .maybeSingle(),
     ]);
 
-    if (!isMounted) {
-      return;
-    }
-
     if (matchesResult.error) {
       setError(matchesResult.error.message);
       setMatches([]);
@@ -452,7 +474,7 @@ export function RadarDashboard() {
 
     setIsSpeaking(true);
     setSpeakingMatchId(match.id);
-    setSpeechError(null);
+
 
     const textToSpeak = `
       Bounty: ${match.bounty.title}.
@@ -466,9 +488,8 @@ export function RadarDashboard() {
       await speakText(textToSpeak.trim());
     } catch (error) {
       console.error("Speech synthesis failed:", error);
-      const errorMessage =
-        error instanceof Error ? error.message : "An unknown error occurred.";
-      setSpeechError(`Speech synthesis failed: ${errorMessage}`);
+      console.error(error);
+
     } finally {
       setIsSpeaking(false);
       setSpeakingMatchId(null);
@@ -476,11 +497,7 @@ export function RadarDashboard() {
   };
 
   useEffect(() => {
-    let isMounted = true;
     loadData(profile.wallet_address);
-    return () => {
-      isMounted = false;
-    };
   }, []);
 
   useEffect(() => {
@@ -752,59 +769,6 @@ export function RadarDashboard() {
     );
   }
 
-  async function handleWithdraw(matchToWithdraw: MatchedBounty) {
-    setWithdrawingMatchId(matchToWithdraw.id);
-    setError(null);
-
-    try {
-      await wait(1100);
-
-      if (supabase) {
-        const [{ error: matchError }, { error: bountyError }] =
-          await Promise.all([
-            supabase
-              .from("matches")
-              .update({ status: "pending" })
-              .eq("id", matchToWithdraw.id),
-            supabase
-              .from("bounties")
-              .update({ status: "open" })
-              .eq("id", matchToWithdraw.bounty.id),
-          ]);
-
-        if (matchError || bountyError) {
-          throw new Error(
-            matchError?.message || bountyError?.message || "Withdraw failed.",
-          );
-        }
-      }
-
-      setMatches((currentMatches) =>
-        currentMatches.map((match) =>
-          match.id === matchToWithdraw.id
-            ? {
-                ...match,
-                status: "pending",
-                bounty: { ...match.bounty, status: "open" },
-              }
-            : match,
-        ),
-      );
-      pushToast(
-        "Application Withdrawn",
-        `${matchToWithdraw.bounty.title} is pending again.`,
-        "blue",
-      );
-    } catch (withdrawError) {
-      setError(
-        withdrawError instanceof Error
-          ? withdrawError.message
-          : "Could not withdraw application.",
-      );
-    } finally {
-      setWithdrawingMatchId(null);
-    }
-  }
 
   async function handleDisconnectWallet() {
     setIsWalletMenuOpen(false);
@@ -1183,10 +1147,9 @@ export function RadarDashboard() {
               ) : null}
 
               <AnimatePresence initial={false}>
-                {matches.map((match, index) => {
+                {matches.map((match) => {
                   const isSelected = match.id === selectedMatchId;
                   const isApplied = match.status === "applied";
-                  const isWithdrawing = withdrawingMatchId === match.id;
                   const isSpeakingThis =
                     isSpeaking && speakingMatchId === match.id;
 
